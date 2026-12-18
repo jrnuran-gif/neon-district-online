@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NEON DISTRICT — Browser Open World</title>
+<style>
+  *{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;font-family:Arial,sans-serif;color:#fff}
+  canvas{display:block} #hud{position:fixed;inset:0;pointer-events:none}
+  .panel{background:rgba(8,15,23,.78);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(8px);border-radius:12px;padding:12px 15px}
+  #brand{position:absolute;left:18px;top:18px;font-weight:900;letter-spacing:2px;font-size:18px}
+  #stats{position:absolute;right:18px;top:18px;text-align:right;font-size:13px;line-height:1.6}
+  #help{position:absolute;left:18px;bottom:18px;font-size:12px;line-height:1.65;color:#dce7ef}
+  #prompt{position:absolute;left:50%;bottom:22%;transform:translateX(-50%);font-weight:bold;display:none}
+  #center{position:absolute;left:50%;top:50%;width:6px;height:6px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);opacity:.7}
+  #toast{position:absolute;left:50%;top:18%;transform:translateX(-50%);font-weight:bold;opacity:0;transition:opacity .25s}
+  #start{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(135deg,rgba(5,13,22,.96),rgba(17,39,51,.92));z-index:5}
+  #start .card{max-width:520px;margin:20px;padding:30px;border-radius:18px;background:#101e2b;border:1px solid #385165;box-shadow:0 20px 80px #0008}
+  h1{margin:0 0 8px;font-size:34px;letter-spacing:2px} .sub{color:#9db3c2;margin-bottom:22px}
+  button{background:#f0b84b;color:#1b2024;border:0;border-radius:9px;padding:13px 20px;font-weight:900;font-size:15px;cursor:pointer}
+  button:hover{filter:brightness(1.08)} .note{font-size:12px;color:#9db3c2;line-height:1.5;margin-top:18px}
+  #map{position:absolute;right:18px;bottom:18px;width:130px;height:130px;border-radius:50%;border:2px solid #ffffff55;background:#08131dcc}
+  @media(max-width:600px){#help{font-size:10px}#stats{font-size:11px}#brand{font-size:14px}}
+</style>
+</head>
+<body>
+<div id="start"><div class="card">
+  <h1>NEON DISTRICT</h1><div class="sub">3D açık dünya • Tarayıcı prototipi</div>
+  <p>Şehirde dolaş, arabaya bin ve sokakları keşfet.</p>
+  <button id="play">ŞEHRE GİR</button>
+  <div class="note">Kontroller: WASD hareket · Fare kamera · E araca bin/in · Shift koş · Space zıpla · Esc fareyi serbest bırakır.<br><br>Bu sürüm tek oyunculu prototiptir. Gerçek çevrimiçi çok oyunculu için ayrıca sunucu gerekir.</div>
+</div></div>
+<div id="onlinePanel" style="position:fixed;z-index:6;top:68px;left:18px;display:flex;gap:6px;flex-wrap:wrap;background:#08131ddd;padding:9px;border:1px solid #ffffff33;border-radius:10px;font:12px Arial;color:white;pointer-events:auto">
+  <input id="playerName" maxlength="16" placeholder="Oyuncu adı" value="Oyuncu" style="width:95px;padding:8px;border-radius:6px;border:1px solid #567;background:#152532;color:white">
+  <input id="roomCode" maxlength="20" placeholder="Oda kodu" value="sehir01" style="width:95px;padding:8px;border-radius:6px;border:1px solid #567;background:#152532;color:white">
+  <button id="joinOnline" style="padding:8px 12px">ONLINE KATIL</button>
+  <span id="onlineStatus" style="padding:8px;color:#f0b84b">Bağlı değil</span>
+</div>
+<div id="hud">
+  <div id="brand" class="panel">NEON DISTRICT <span style="color:#f0b84b">/ 01</span></div>
+  <div id="stats" class="panel"><div id="mode">MOD: YAYA</div><div id="speed">HIZ: 0 KM/S</div><div>ŞEHİR: MERKEZ</div></div>
+  <div id="help" class="panel">WASD — Hareket / Sürüş<br>FARE — Kamerayı döndür<br>E — Araca bin / İn<br>SHIFT — Koş · SPACE — Zıpla</div>
+  <div id="center"></div><div id="prompt" class="panel">E — Arabaya bin</div><div id="toast" class="panel"></div>
+  <canvas id="map" width="130" height="130"></canvas>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9bc2d1); scene.fog=new THREE.Fog(0x9bc2d1,65,230);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,500);
+const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setSize(innerWidth,innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,2)); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xd8efff,0x52606a,2));
+const sun=new THREE.DirectionalLight(0xfff1d2,2.3); sun.position.set(-45,75,30); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); scene.add(sun);
+const mat=(c,r=.8,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(500,500),mat(0x52665c)); ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; scene.add(ground);
+const roadMat=mat(0x252d35), sidewalk=mat(0x9a9b96), lineMat=mat(0xe8dba7);
+function box(w,h,d,x,y,z,material,shadow=true){let o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);o.position.set(x,y,z);o.castShadow=shadow;o.receiveShadow=true;scene.add(o);return o}
+for(let i=-4;i<=4;i++){
+  box(15,.12,500,i*34,.02,0,roadMat,false); box(500,.12,15,0,.025,i*34,roadMat,false);
+  for(let j=-230;j<240;j+=12){box(.16,.025,3,i*34,.09,j,lineMat,false);box(3,.025,.16,j,.09,i*34,lineMat,false)}
+}
+const buildings=[];
+for(let gx=-4;gx<=4;gx++)for(let gz=-4;gz<=4;gz++){
+ if(Math.abs(gx)%1===0&&Math.abs(gz)%1===0){
+  let x=gx*34+(gx%2?8:-8),z=gz*34+(gz%2?8:-8);
+  if(Math.abs(x)<22&&Math.abs(z)<22)continue;
+  let w=12+Math.random()*8,d=12+Math.random()*8,h=10+Math.random()*35;
+  let colors=[0x667986,0x8b8175,0x536b79,0x9b9a8d,0x475866,0x8b6d5c];
+  let b=box(w,h,d,x,h/2,z,mat(colors[Math.floor(Math.random()*colors.length)]));
+  buildings.push({x,z,w,d,h});
+  // roof detail
+  if(Math.random()>.45)box(w*.35,1.2,d*.3,x,h+.6,z,mat(0x384650));
+  // window strips on street-facing sides
+  let win=mat(0x9bcbd1,.35,.25);
+  for(let yy=3;yy<h-2;yy+=3.2){
+   for(let xx=-w/2+1.5;xx<w/2-1;xx+=2.5){box(.95,1.35,.08,x+xx,yy,z+d/2+.05,win,false);box(.95,1.35,.08,x+xx,yy,z-d/2-.05,win,false)}
+  }
+ }
+}
+// street lamps
+for(let x=-170;x<=170;x+=34)for(let z=-170;z<=170;z+=34){
+ if(Math.random()>.35){let pole=mat(0x303a40,.6,.5);box(.18,5,.18,x+9,2.5,z+9,pole);box(1.3,.16,.35,x+9.5,5,z+9,pole);let bulb=new THREE.Mesh(new THREE.SphereGeometry(.22,10,8),new THREE.MeshBasicMaterial({color:0xffe6a3}));bulb.position.set(x+10,4.8,z+9);scene.add(bulb)}
+}
+// trees
+for(let i=0;i<75;i++){let x=(Math.random()-.5)*360,z=(Math.random()-.5)*360;if(Math.abs(x%34)<11||Math.abs(z%34)<11)continue;box(.7,3,.7,x,1.5,z,mat(0x5b4330));let crown=new THREE.Mesh(new THREE.IcosahedronGeometry(2.2,1),mat(0x39704d));crown.position.set(x,4,z);crown.castShadow=true;scene.add(crown)}
+// player
+const player=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.48,.9,4,8),mat(0x263b56));body.position.y=1.05;body.castShadow=true;player.add(body);
+const head=new THREE.Mesh(new THREE.SphereGeometry(.29,16,12),mat(0xd5a47c));head.position.y=1.85;head.castShadow=true;player.add(head);scene.add(player);player.position.set(0,0,4);
+const car=new THREE.Group();const carBody=new THREE.Mesh(new THREE.BoxGeometry(2.2,.72,4.2),mat(0xb53b32,.35,.35));carBody.position.y=.85;carBody.castShadow=true;car.add(carBody);
+const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.75,.72,2.05),mat(0x273b49,.25,.3));cabin.position.set(0,1.52,-.25);cabin.castShadow=true;car.add(cabin);
+const wheels=[];for(let x of [-1.12,1.12])for(let z of [-1.35,1.35]){let w=new THREE.Mesh(new THREE.CylinderGeometry(.42,.42,.28,16),mat(0x151719));w.rotation.z=Math.PI/2;w.position.set(x,.43,z);w.castShadow=true;car.add(w);wheels.push(w)}
+car.position.set(5,0,4);scene.add(car);
+let inCar=false, yaw=0,pitch=.25,velY=0,onGround=true,keys={},last=performance.now(),speed=0;
+const prompt=document.getElementById('prompt'),mode=document.getElementById('mode'),speedEl=document.getElementById('speed'),toast=document.getElementById('toast');
+function say(t){toast.textContent=t;toast.style.opacity=1;clearTimeout(say.t);say.t=setTimeout(()=>toast.style.opacity=0,1700)}
+document.getElementById('play').onclick=()=>{document.getElementById('start').style.display='none';renderer.domElement.requestPointerLock()};
+document.addEventListener('pointerlockchange',()=>{});
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0025;pitch=Math.max(-.15,Math.min(.8,pitch+e.movementY*.002))}});
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat){if(inCar){inCar=false;player.visible=true;player.position.set(car.position.x+2.5,0,car.position.z);say('Araçtan indin')}else if(player.position.distanceTo(car.position)<4){inCar=true;player.visible=false;say('Araca bindin')}}if(e.code==='Space'&&!inCar&&onGround){velY=7;onGround=false}});
+document.addEventListener('keyup',e=>keys[e.code]=false);
+function clampWorld(o){o.position.x=THREE.MathUtils.clamp(o.position.x,-225,225);o.position.z=THREE.MathUtils.clamp(o.position.z,-225,225)}
+function update(dt){
+ let forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+ if(inCar){
+  let accel=forward*24,turn=side*1.65*(Math.abs(speed)>.5?Math.sign(speed):1);
+  speed+=accel*dt;speed*=Math.pow(.985,dt*60);speed=THREE.MathUtils.clamp(speed,-12,35);
+  car.rotation.y+=turn*dt*Math.min(1,Math.abs(speed)/5);
+  let dir=new THREE.Vector3(Math.sin(car.rotation.y),0,Math.cos(car.rotation.y));car.position.addScaledVector(dir,-speed*dt);clampWorld(car);wheels.forEach(w=>w.rotation.x-=speed*dt*1.8);
+ }else{
+  let v=new THREE.Vector3(side,0,-forward);if(v.lengthSq()>0){v.normalize().applyAxisAngle(new THREE.Vector3(0,1,0),yaw);player.position.addScaledVector(v,(keys.ShiftLeft?10:6)*dt);player.rotation.y=Math.atan2(v.x,v.z)}
+  velY-=18*dt;player.position.y+=velY*dt;if(player.position.y<0){player.position.y=0;velY=0;onGround=true}clampWorld(player);
+ }
+ let target=inCar?car.position:player.position;
+ let dist=target.distanceTo(car.position);prompt.style.display=!inCar&&dist<5?'block':'none';
+ mode.textContent='MOD: '+(inCar?'SÜRÜŞ':'YAYA');speedEl.textContent='HIZ: '+Math.round(Math.abs(speed)*3.6)+' KM/S';
+ let followDist=inCar?10:7,lookY=inCar?1.6:1.4;
+ let desired=new THREE.Vector3(Math.sin(yaw)*followDist,lookY+pitch*5,Math.cos(yaw)*followDist).multiplyScalar(1);
+ let focus=target.clone().add(new THREE.Vector3(0,lookY,0));
+ camera.position.lerp(focus.clone().add(desired),1-Math.pow(.001,dt));camera.lookAt(focus);
+}
+const map=document.getElementById('map'),ctx=map.getContext('2d');
+function drawMap(){ctx.clearRect(0,0,130,130);ctx.fillStyle='#14212a';ctx.fillRect(0,0,130,130);ctx.strokeStyle='#62717a';ctx.lineWidth=5;for(let i=0;i<9;i++){let p=65+i*34/4;ctx.beginPath();ctx.moveTo(p,0);ctx.lineTo(p,130);ctx.stroke();ctx.beginPath();ctx.moveTo(0,p);ctx.lineTo(130,p);ctx.stroke()}let p=inCar?car.position:player.position;ctx.fillStyle='#f0b84b';ctx.beginPath();ctx.arc(65+p.x/4,65+p.z/4,4,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ef5a4f';ctx.beginPath();ctx.arc(65+car.position.x/4,65+car.position.z/4,3,0,Math.PI*2);ctx.fill()}
+
+// Multiplayer via the Node.js + Socket.IO game server
+const onlineStatus=document.getElementById('onlineStatus');
+const onlineButton=document.getElementById('joinOnline');
+const remotePlayers=new Map();
+let onlineSocket=null, onlineRoom='';
+function makeOther(id,name){
+ if(remotePlayers.has(id)) return remotePlayers.get(id);
+ const g=new THREE.Group();
+ const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.48,.9,4,8),mat(0x35c9b5));torso.position.y=1.05;g.add(torso);
+ const h=new THREE.Mesh(new THREE.SphereGeometry(.29,16,12),mat(0xd5a47c));h.position.y=1.85;g.add(h);
+ const labelCanvas=document.createElement('canvas');labelCanvas.width=256;labelCanvas.height=64;
+ const c=labelCanvas.getContext('2d');c.fillStyle='rgba(0,0,0,.65)';c.fillRect(0,0,256,64);c.fillStyle='white';c.font='bold 30px Arial';c.textAlign='center';c.fillText(name||'Oyuncu',128,42);
+ const tex=new THREE.CanvasTexture(labelCanvas);const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true}));sprite.scale.set(3, .75, 1);sprite.position.y=2.65;g.add(sprite);
+ scene.add(g);const entry={group:g,name};remotePlayers.set(id,entry);return entry;
+}
+function removeOther(id){const entry=remotePlayers.get(id);if(entry){scene.remove(entry.group);remotePlayers.delete(id)}}
+onlineButton.onclick=()=>{
+ const room=document.getElementById('roomCode').value.trim();const name=document.getElementById('playerName').value.trim()||'Oyuncu';
+ if(!room){onlineStatus.textContent='Oda kodu yaz';return}
+ if(!window.io){onlineStatus.textContent='Sunucu istemcisi yüklenemedi';return}
+ if(onlineSocket)onlineSocket.disconnect();onlineRoom=room;onlineStatus.textContent='Bağlanıyor…';
+ onlineSocket=io();
+ onlineSocket.on('connect',()=>onlineSocket.emit('join-room',{room,name}));
+ onlineSocket.on('room-joined',data=>{onlineStatus.textContent='Odada: '+room+' ('+(data.players.length+1)+')';say('Online odaya katıldın');data.players.forEach(p=>{const e=makeOther(p.id,p.name);e.group.position.set(p.x,p.y,p.z);e.group.rotation.y=p.rot})});
+ onlineSocket.on('player-joined',p=>{onlineStatus.textContent='Odada: '+room+' · yeni oyuncu';say(p.name+' şehre katıldı')});
+ onlineSocket.on('player-state',p=>{const e=makeOther(p.id,p.name);e.group.position.lerp(new THREE.Vector3(p.x,p.y,p.z),.45);e.group.rotation.y=p.rot});
+ onlineSocket.on('player-left',p=>{removeOther(p.id);say('Bir oyuncu ayrıldı')});
+ onlineSocket.on('room-error',msg=>onlineStatus.textContent=msg);
+ onlineSocket.on('disconnect',()=>onlineStatus.textContent='Bağlantı kesildi');
+ onlineSocket.on('connect_error',()=>onlineStatus.textContent='Sunucuya ulaşılamadı');
+};
+let lastNetworkSend=0;
+function sendOnlineState(now){if(!onlineSocket||!onlineSocket.connected||now-lastNetworkSend<50)return;const o=inCar?car:player;onlineSocket.volatile.emit('player-state',{x:o.position.x,y:o.position.y,z:o.position.z,rot:o.rotation.y,inCar});lastNetworkSend=now;}
+
+function loop(now){let dt=Math.min((now-last)/1000,.04);last=now;update(dt);sendOnlineState(now);drawMap();renderer.render(scene,camera);requestAnimationFrame(loop)}requestAnimationFrame(loop);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script>
+</body></html>
